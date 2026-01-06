@@ -323,6 +323,7 @@
             if (step === 2) {
                 return (
                     <WordSelector 
+                        key="phase-known"
                         title={`Describe ${contextName}`}
                         subtitle="Phase 1: Select 5 traits that clearly fit."
                         limit={5}
@@ -341,6 +342,7 @@
             if (step === 3) {
                 return (
                     <WordSelector 
+                        key="phase-unknown"
                         title={`The Unknown ${contextName}`}
                         subtitle={`Phase 2: Select 5 traits that represent hidden potential or uncertainty in ${contextName}.`}
                         limit={5}
@@ -429,17 +431,7 @@
 
             // --- ADVANCED JOHARI LOGIC ---
             
-            // 1. Peer Aggregation
-            // We need to know if ANY peer marked X as Known or Unknown
-            const peerKnownSet = new Set();
-            const peerUnknownSet = new Set();
-            
-            peers.forEach(p => {
-                p.indices.forEach(i => peerKnownSet.add(i));
-                p.unknownIndices.forEach(i => peerUnknownSet.add(i));
-            });
-
-            // 2. Sorting Hat
+            // 2. Sorting Hat with Sources
             const openArea = [];
             const hiddenArea = [];
             const blindSpot = [];
@@ -449,34 +441,44 @@
             ADJECTIVES.forEach((word, idx) => {
                 const selfK = selfIndices.includes(idx);
                 const selfU = selfUnknownIndices.includes(idx);
-                const peerK = peerKnownSet.has(idx);
-                const peerU = peerUnknownSet.has(idx);
+                
+                // Collect peer sources for this word
+                const peerKnownBy = [];
+                const peerUnknownBy = [];
+                
+                peers.forEach(p => {
+                    if (p.indices.includes(idx)) peerKnownBy.push(p.name);
+                    if (p.unknownIndices.includes(idx)) peerUnknownBy.push(p.name);
+                });
+
+                const peerK = peerKnownBy.length > 0;
+                const peerU = peerUnknownBy.length > 0;
 
                 // Priority Logic
                 
                 // OPEN: Self Known + Peer Known
                 if (selfK && peerK) {
-                    openArea.push(word);
+                    openArea.push({ word, sources: peerKnownBy });
                     return;
                 }
 
                 // BLIND: Self Not Known + Peer Known
                 // (Even if Self marked it as Unknown, if Peer Says "YES", it is Blind)
                 if (!selfK && peerK) {
-                    blindSpot.push(word);
+                    blindSpot.push({ word, sources: peerKnownBy });
                     return;
                 }
 
                 // HIDDEN: Self Known + Peer Not Known
                 if (selfK && !peerK) {
-                    hiddenArea.push(word);
+                    hiddenArea.push({ word, sources: [] }); // Implicitly "Me"
                     return;
                 }
 
                 // UNKNOWN (SPECIAL): Self Unknown + Peer Unknown
                 // This creates the "Shared Potential" zone
                 if (selfU && peerU) {
-                    unknownArea.push(word);
+                    unknownArea.push({ word, sources: peerUnknownBy });
                     return;
                 }
             });
@@ -551,7 +553,7 @@
                             color="bg-warm-50"
                             borderColor="border-warm-200"
                             textColor="text-warm-900"
-                            words={openArea}
+                            items={openArea}
                         />
                         <Quadrant 
                             title="Blind Spot" 
@@ -560,7 +562,7 @@
                             color="bg-white"
                             borderColor="border-stone-200"
                             textColor="text-stone-800"
-                            words={blindSpot}
+                            items={blindSpot}
                             highlight
                         />
                         <Quadrant 
@@ -570,7 +572,7 @@
                             color="bg-stone-100"
                             borderColor="border-stone-200"
                             textColor="text-stone-600"
-                            words={hiddenArea}
+                            items={hiddenArea}
                         />
                          <Quadrant 
                             title="Shared Unknown" 
@@ -579,7 +581,7 @@
                             color="bg-mystic-100"
                             borderColor="border-mystic-500"
                             textColor="text-mystic-800"
-                            words={unknownArea} 
+                            items={unknownArea} 
                             emptyMessage="Matches appear here only if both you and your peer specifically select them as 'Unknown/Potential'."
                             isSpecial
                         />
@@ -588,7 +590,7 @@
             );
         };
 
-        const Quadrant = ({ title, subtitle, icon, color, borderColor, textColor, words, highlight, emptyMessage, isSpecial }) => (
+        const Quadrant = ({ title, subtitle, icon, color, borderColor, textColor, items, highlight, emptyMessage, isSpecial }) => (
             <div className={`${color} border-2 ${borderColor} rounded-2xl p-6 relative flex flex-col group transition-all hover:shadow-lg overflow-hidden`}>
                 <div className="flex justify-between items-start mb-4 z-10">
                     <div>
@@ -598,21 +600,26 @@
                     <i data-lucide={icon} className={`w-6 h-6 opacity-30 ${textColor}`}></i>
                 </div>
                 
-                <div className="flex flex-wrap content-start gap-2 overflow-y-auto pr-2 custom-scrollbar z-10 flex-1">
-                    {words.length === 0 ? (
+                <div className="flex flex-wrap content-start gap-3 overflow-y-auto pr-2 custom-scrollbar z-10 flex-1">
+                    {items.length === 0 ? (
                         <p className={`text-sm italic opacity-50 w-full text-center mt-10 px-8 leading-relaxed ${textColor}`}>{emptyMessage || "No matches yet."}</p>
                     ) : (
-                        words.map(w => (
-                            <span key={w} className={`
-                                px-3 py-1.5 rounded-full text-sm font-bold shadow-sm border
+                        items.map((item, idx) => (
+                            <div key={idx} className={`
+                                px-4 py-2 rounded-xl text-sm font-bold shadow-sm border flex flex-col items-center justify-center text-center
                                 ${isSpecial 
                                     ? 'bg-mystic-500 text-white border-mystic-600' 
                                     : highlight 
                                         ? 'bg-warm-500 text-white border-warm-600 animate-pulse-once' 
-                                        : 'bg-white/80 text-stone-700 border-stone-200'}
+                                        : 'bg-white/90 text-stone-700 border-stone-200'}
                             `}>
-                                {w}
-                            </span>
+                                <span>{item.word}</span>
+                                {item.sources && item.sources.length > 0 && (
+                                    <span className={`text-[10px] font-medium uppercase mt-0.5 ${isSpecial || highlight ? 'text-white/80' : 'text-stone-400'}`}>
+                                        {item.sources.join(", ")}
+                                    </span>
+                                )}
+                            </div>
                         ))
                     )}
                 </div>
