@@ -35,11 +35,19 @@
                             500: '#78716c',
                             600: '#57534e',
                             700: '#44403c',
+                        },
+                        mystic: {
+                             100: '#f3e8ff',
+                             500: '#a855f7',
+                             800: '#6b21a8'
                         }
                     },
                     fontFamily: {
                         sans: ['Quicksand', 'sans-serif'],
                         serif: ['Merriweather', 'serif'],
+                    },
+                    animation: {
+                        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
                     }
                 }
             }
@@ -90,7 +98,7 @@
         const { useState, useEffect } = React;
 
         // --- DATA ---
-        // 55 standard Johari adjectives + 2 extra
+        // 55 standard Johari adjectives
         const ADJECTIVES = [
             "Able", "Accepting", "Adaptable", "Bold", "Brave", "Calm", "Caring", "Cheerful", 
             "Clever", "Complex", "Confident", "Dependable", "Dignified", "Energetic", "Extroverted", 
@@ -103,7 +111,6 @@
         ];
 
         // --- UTILS ---
-        // Compress indices to a simple base64-ish string to keep URLs clean
         const encodeData = (dataObj) => {
             try {
                 return btoa(JSON.stringify(dataObj));
@@ -125,29 +132,34 @@
         // --- COMPONENTS ---
 
         const App = () => {
-            // View State: 'home', 'setup', 'dashboard', 'guest-entry', 'guest-quiz', 'guest-result'
             const [view, setView] = useState('home');
             
             // Host State
             const [hostName, setHostName] = useState("");
             const [selfIndices, setSelfIndices] = useState([]);
-            const [peerResponses, setPeerResponses] = useState([]); // Array of { name: "Bob", indices: [1,2...] }
+            const [selfUnknownIndices, setSelfUnknownIndices] = useState([]);
+            const [peerResponses, setPeerResponses] = useState([]); 
 
             // Guest State (if arriving via link)
-            const [guestParams, setGuestParams] = useState(null); // { hostName, hostIndices }
+            const [guestParams, setGuestParams] = useState(null); // { hostName, hostIndices, hostUnknown }
             const [guestName, setGuestName] = useState("");
             const [guestIndices, setGuestIndices] = useState([]);
+            const [guestUnknownIndices, setGuestUnknownIndices] = useState([]);
 
-            // URL handling on load
+            // URL handling
             useEffect(() => {
                 const params = new URLSearchParams(window.location.search);
                 const inviteData = params.get('invite');
                 
                 if (inviteData) {
                     const decoded = decodeData(inviteData);
+                    // n=name, w=known words, u=unknown words
                     if (decoded && decoded.n && decoded.w) {
-                        // n = name, w = word indices
-                        setGuestParams({ hostName: decoded.n, hostIndices: decoded.w });
+                        setGuestParams({ 
+                            hostName: decoded.n, 
+                            hostIndices: decoded.w,
+                            hostUnknown: decoded.u || []
+                        });
                         setView('guest-entry');
                     }
                 }
@@ -158,21 +170,26 @@
                 setView('setup');
             };
 
-            const finishHostSetup = (name, indices) => {
+            const finishHostSetup = (name, known, unknown) => {
                 setHostName(name);
-                setSelfIndices(indices);
+                setSelfIndices(known);
+                setSelfUnknownIndices(unknown);
                 setView('dashboard');
             };
 
             const addPeerResponse = (code) => {
                 const decoded = decodeData(code);
+                // gn=guestName, gw=guestKnown, gu=guestUnknown
                 if (decoded && decoded.gn && decoded.gw) {
-                    // Check duplicate
                     if (peerResponses.some(p => p.name === decoded.gn)) {
                         alert("You already added a response from " + decoded.gn);
                         return;
                     }
-                    setPeerResponses([...peerResponses, { name: decoded.gn, indices: decoded.gw }]);
+                    setPeerResponses([...peerResponses, { 
+                        name: decoded.gn, 
+                        indices: decoded.gw,
+                        unknownIndices: decoded.gu || [] 
+                    }]);
                     return true;
                 }
                 return false;
@@ -184,8 +201,9 @@
                 setView('guest-quiz');
             };
 
-            const finishGuestQuiz = (indices) => {
-                setGuestIndices(indices);
+            const finishGuestQuiz = (known, unknown) => {
+                setGuestIndices(known);
+                setGuestUnknownIndices(unknown);
                 setView('guest-result');
             };
 
@@ -199,13 +217,19 @@
                         </div>
                     </nav>
 
-                    <main className="flex-grow flex flex-col items-center justify-start p-4 w-full max-w-5xl mx-auto">
+                    <main className="flex-grow flex flex-col items-center justify-start p-4 w-full max-w-6xl mx-auto">
                         {view === 'home' && <HomeView onStart={startHostJourney} />}
-                        {view === 'setup' && <SetupView onFinish={finishHostSetup} />}
+                        
+                        {view === 'setup' && <MultiStepSelector 
+                            contextName="Yourself"
+                            onFinish={finishHostSetup}
+                        />}
+                        
                         {view === 'dashboard' && (
                             <DashboardView 
                                 name={hostName} 
-                                selfIndices={selfIndices} 
+                                selfIndices={selfIndices}
+                                selfUnknownIndices={selfUnknownIndices}
                                 peers={peerResponses} 
                                 onAddResponse={addPeerResponse}
                             />
@@ -215,25 +239,28 @@
                         {view === 'guest-entry' && guestParams && (
                             <GuestEntryView hostName={guestParams.hostName} onStart={startGuestQuiz} />
                         )}
+                        
                         {view === 'guest-quiz' && guestParams && (
-                            <WordSelector 
-                                title={`Describe ${guestParams.hostName}`}
-                                subtitle="Choose 5 adjectives that best fit them."
-                                onSubmit={finishGuestQuiz}
-                                submitLabel="Generate Response Code"
+                             <MultiStepSelector 
+                                contextName={guestParams.hostName}
+                                isGuest={true}
+                                guestName={guestName}
+                                onFinish={(n, k, u) => finishGuestQuiz(k, u)} // n is unused here, keeping signature
                             />
                         )}
+                        
                         {view === 'guest-result' && guestParams && (
                             <GuestResultView 
                                 guestName={guestName}
                                 guestIndices={guestIndices}
+                                guestUnknownIndices={guestUnknownIndices}
                                 hostName={guestParams.hostName}
                             />
                         )}
                     </main>
 
                     <footer className="py-8 text-center text-stone-400 text-sm">
-                        <p>No servers. No tracking. Pure local discovery.</p>
+                        <p>Mutual Discovery &middot; Client Side Edition</p>
                     </footer>
                 </div>
             );
@@ -247,30 +274,32 @@
                     <i data-lucide="sparkles" className="w-8 h-8"></i>
                 </div>
                 <h1 className="text-4xl md:text-5xl font-serif text-warm-900 mb-6 leading-tight">
-                    Map your <br/><span className="text-warm-600">Blind Spots</span>
+                    The Mutual <br/><span className="text-warm-600">Johari Window</span>
                 </h1>
                 <p className="text-stone-500 text-lg mb-8 leading-relaxed">
-                    The Johari Window is a tool to improve self-awareness. 
-                    Compare how you see yourself vs. how others see you.
+                    A special mapping tool where "Unknown" traits are a deliberate choice, not just a leftover.
                 </p>
                 <button 
                     onClick={onStart}
                     className="bg-warm-500 hover:bg-warm-600 text-white font-bold py-4 px-10 rounded-xl shadow-lg shadow-warm-200/50 transition-all hover:-translate-y-1 active:translate-y-0"
                 >
-                    Create My Window
+                    Create Map
                 </button>
             </div>
         );
 
-        const SetupView = ({ onFinish }) => {
-            const [step, setStep] = useState(1);
-            const [name, setName] = useState("");
+        // Reusable Component for the 2-step process
+        const MultiStepSelector = ({ contextName, onFinish, isGuest, guestName }) => {
+            const [step, setStep] = useState(isGuest ? 2 : 1); // If guest, skip name entry (step 1)
+            const [name, setName] = useState(guestName || "");
+            const [known, setKnown] = useState([]);
+            const [unknown, setUnknown] = useState([]);
 
+            // Step 1: Name (Only for Host)
             if (step === 1) {
-                return (
+                 return (
                     <div className="animate-fade-in w-full max-w-md bg-white p-8 rounded-2xl shadow-sm border border-stone-100 mt-8">
                         <h2 className="text-2xl font-serif text-warm-800 mb-2">First, your name</h2>
-                        <p className="text-stone-500 mb-6 text-sm">This is how friends will identify you.</p>
                         <input 
                             type="text" 
                             className="w-full text-lg p-4 bg-stone-50 rounded-xl border border-stone-200 outline-none focus:border-warm-400 focus:ring-2 focus:ring-warm-100 transition-all mb-6"
@@ -290,39 +319,77 @@
                 );
             }
 
-            return (
-                <WordSelector 
-                    title={`Describe Yourself, ${name}`}
-                    subtitle="Select the 5 adjectives that fit you best."
-                    onSubmit={(indices) => onFinish(name, indices)}
-                    submitLabel="Create Dashboard"
-                />
-            );
+            // Step 2: Known Traits
+            if (step === 2) {
+                return (
+                    <WordSelector 
+                        title={`Describe ${contextName}`}
+                        subtitle="Phase 1: Select 5 traits that clearly fit."
+                        limit={5}
+                        color="warm"
+                        excludeIndices={[]}
+                        onSubmit={(indices) => {
+                            setKnown(indices);
+                            setStep(3);
+                        }}
+                        submitLabel="Next: Select Unknowns"
+                    />
+                );
+            }
+
+            // Step 3: Unknown/Potential Traits
+            if (step === 3) {
+                return (
+                    <WordSelector 
+                        title={`The Unknown ${contextName}`}
+                        subtitle={`Phase 2: Select 5 traits that represent hidden potential or uncertainty in ${contextName}.`}
+                        limit={5}
+                        color="mystic"
+                        excludeIndices={known} // Can't pick same words
+                        onSubmit={(indices) => {
+                            setUnknown(indices);
+                            onFinish(name, known, indices);
+                        }}
+                        submitLabel="Generate Window"
+                    />
+                );
+            }
         };
 
-        const WordSelector = ({ title, subtitle, onSubmit, submitLabel }) => {
+        const WordSelector = ({ title, subtitle, limit, color, excludeIndices, onSubmit, submitLabel }) => {
             const [selected, setSelected] = useState([]);
 
             const toggle = (index) => {
                 if (selected.includes(index)) {
                     setSelected(selected.filter(i => i !== index));
                 } else {
-                    if (selected.length >= 5) return;
+                    if (selected.length >= limit) return;
                     setSelected([...selected, index]);
                 }
             };
 
+            const themeColor = color === 'mystic' ? 'bg-mystic-500' : 'bg-warm-500';
+            const themeBorder = color === 'mystic' ? 'hover:border-mystic-500' : 'hover:border-warm-300';
+            const themeBg = color === 'mystic' ? 'hover:bg-mystic-100' : 'hover:bg-warm-50';
+
             return (
                 <div className="animate-fade-in w-full max-w-5xl">
                     <div className="text-center mb-8">
-                        <h2 className="text-3xl font-serif text-warm-800 mb-2">{title}</h2>
-                        <p className="text-stone-500">{subtitle} ({selected.length}/5)</p>
+                        <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-2 ${color === 'mystic' ? 'bg-mystic-100 text-mystic-800' : 'bg-warm-100 text-warm-800'}`}>
+                            {limit - selected.length} selections remaining
+                        </span>
+                        <h2 className="text-3xl font-serif text-warm-900 mb-2">{title}</h2>
+                        <p className="text-stone-500">{subtitle}</p>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 mb-8">
                         {ADJECTIVES.map((word, idx) => {
                             const isSel = selected.includes(idx);
-                            const isFull = selected.length >= 5;
+                            const isExcluded = excludeIndices.includes(idx);
+                            const isFull = selected.length >= limit;
+                            
+                            if (isExcluded) return null; // Don't show words already picked in previous step
+
                             return (
                                 <button
                                     key={idx}
@@ -331,10 +398,10 @@
                                     className={`
                                         p-3 rounded-lg text-sm font-bold transition-all
                                         ${isSel 
-                                            ? 'bg-warm-500 text-white shadow-md scale-105 z-10' 
+                                            ? `${themeColor} text-white shadow-md scale-105 z-10` 
                                             : (!isSel && isFull) 
-                                                ? 'bg-stone-100 text-stone-300' 
-                                                : 'bg-white text-stone-600 border border-stone-200 hover:border-warm-300 hover:bg-warm-50'}
+                                                ? 'bg-stone-100 text-stone-300 opacity-50' 
+                                                : `bg-white text-stone-600 border border-stone-200 ${themeBorder} ${themeBg}`}
                                     `}
                                 >
                                     {word}
@@ -345,7 +412,7 @@
 
                     <div className="flex justify-center pb-12">
                         <button 
-                            disabled={selected.length !== 5}
+                            disabled={selected.length !== limit}
                             onClick={() => onSubmit(selected)}
                             className="bg-stone-800 hover:bg-black text-white font-bold py-4 px-12 rounded-full shadow-xl disabled:opacity-50 disabled:shadow-none transition-all"
                         >
@@ -356,54 +423,72 @@
             );
         };
 
-        const DashboardView = ({ name, selfIndices, peers, onAddResponse }) => {
+        const DashboardView = ({ name, selfIndices, selfUnknownIndices, peers, onAddResponse }) => {
             const [showImport, setShowImport] = useState(false);
             const [importCode, setImportCode] = useState("");
 
-            // --- JOHARI LOGIC ---
-            // 1. Self Words
-            const selfWords = selfIndices.map(i => ADJECTIVES[i]);
+            // --- ADVANCED JOHARI LOGIC ---
             
-            // 2. Peer Words (Unique set of all words peers used)
-            const allPeerIndices = new Set();
-            peers.forEach(p => p.indices.forEach(i => allPeerIndices.add(i)));
+            // 1. Peer Aggregation
+            // We need to know if ANY peer marked X as Known or Unknown
+            const peerKnownSet = new Set();
+            const peerUnknownSet = new Set();
             
-            // Categorize
-            // Open: In Self AND In Peers
+            peers.forEach(p => {
+                p.indices.forEach(i => peerKnownSet.add(i));
+                p.unknownIndices.forEach(i => peerUnknownSet.add(i));
+            });
+
+            // 2. Sorting Hat
             const openArea = [];
-            // Hidden: In Self but NOT in Peers
             const hiddenArea = [];
-            // Blind: In Peers but NOT in Self
             const blindSpot = [];
-            // Unknown: In neither (Remainder)
-            const unknownArea = []; // We won't list all, just the concept or a few
+            const unknownArea = []; // SPECIAL SHARED UNKNOWN
 
-            // Logic Loop
-            // Check self words
-            selfIndices.forEach(idx => {
-                if (allPeerIndices.has(idx)) {
-                    openArea.push(ADJECTIVES[idx]);
-                } else {
-                    hiddenArea.push(ADJECTIVES[idx]);
+            // Check every adjective
+            ADJECTIVES.forEach((word, idx) => {
+                const selfK = selfIndices.includes(idx);
+                const selfU = selfUnknownIndices.includes(idx);
+                const peerK = peerKnownSet.has(idx);
+                const peerU = peerUnknownSet.has(idx);
+
+                // Priority Logic
+                
+                // OPEN: Self Known + Peer Known
+                if (selfK && peerK) {
+                    openArea.push(word);
+                    return;
+                }
+
+                // BLIND: Self Not Known + Peer Known
+                // (Even if Self marked it as Unknown, if Peer Says "YES", it is Blind)
+                if (!selfK && peerK) {
+                    blindSpot.push(word);
+                    return;
+                }
+
+                // HIDDEN: Self Known + Peer Not Known
+                if (selfK && !peerK) {
+                    hiddenArea.push(word);
+                    return;
+                }
+
+                // UNKNOWN (SPECIAL): Self Unknown + Peer Unknown
+                // This creates the "Shared Potential" zone
+                if (selfU && peerU) {
+                    unknownArea.push(word);
+                    return;
                 }
             });
-
-            // Check peer words for Blind spots
-            allPeerIndices.forEach(idx => {
-                if (!selfIndices.includes(idx)) {
-                    blindSpot.push(ADJECTIVES[idx]);
-                }
-            });
-
-            // Count peers who said a specific blind word? (Advanced feature, simplified here)
 
             // --- INVITE LINK GENERATION ---
-            const invitePayload = { n: name, w: selfIndices };
+            // Include 'u' for unknown indices
+            const invitePayload = { n: name, w: selfIndices, u: selfUnknownIndices };
             const inviteLink = `${window.location.protocol}//${window.location.host}${window.location.pathname}?invite=${encodeData(invitePayload)}`;
 
             const copyInvite = () => {
                 navigator.clipboard.writeText(inviteLink);
-                alert("Invite link copied! Send it to your friends.");
+                alert("Invite link copied!");
             };
 
             const handleImport = (e) => {
@@ -413,23 +498,23 @@
                     setImportCode("");
                     setShowImport(false);
                 } else {
-                    alert("Invalid code. Please check and try again.");
+                    alert("Invalid code.");
                 }
             };
 
             return (
-                <div className="animate-fade-in w-full">
+                <div className="animate-fade-in w-full pb-20">
                     {/* Header Controls */}
                     <div className="flex flex-col md:flex-row justify-between items-end md:items-center mb-8 gap-4 bg-white p-6 rounded-2xl border border-stone-100 shadow-sm">
                         <div>
                             <h2 className="text-2xl font-serif text-warm-900 font-bold">{name}'s Window</h2>
                             <p className="text-stone-500 text-sm">
-                                Based on input from {peers.length} friend{peers.length !== 1 && 's'}.
+                                {peers.length === 0 ? "Waiting for responses..." : `Mapping interactions with ${peers.length} peer(s).`}
                             </p>
                         </div>
                         <div className="flex gap-3">
                             <button onClick={copyInvite} className="flex items-center gap-2 px-5 py-2.5 bg-warm-100 text-warm-700 font-bold rounded-lg hover:bg-warm-200 transition-colors">
-                                <i data-lucide="share-2" className="w-4 h-4"></i> Invite Friend
+                                <i data-lucide="share-2" className="w-4 h-4"></i> Invite
                             </button>
                             <button onClick={() => setShowImport(true)} className="flex items-center gap-2 px-5 py-2.5 bg-stone-800 text-white font-bold rounded-lg hover:bg-black transition-colors">
                                 <i data-lucide="plus" className="w-4 h-4"></i> Add Response
@@ -441,28 +526,27 @@
                     {showImport && (
                         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
                             <div className="bg-white p-6 rounded-2xl w-full max-w-md shadow-2xl">
-                                <h3 className="text-xl font-bold mb-2">Add Friend's Response</h3>
-                                <p className="text-stone-500 text-sm mb-4">Paste the "Magic Code" your friend sent you.</p>
+                                <h3 className="text-xl font-bold mb-2">Add Response</h3>
                                 <textarea 
                                     className="w-full p-3 bg-stone-50 border border-stone-200 rounded-lg font-mono text-xs mb-4 focus:ring-2 focus:ring-warm-400 outline-none"
                                     rows="4"
-                                    placeholder="Paste code here..."
+                                    placeholder="Paste code..."
                                     value={importCode}
                                     onChange={e => setImportCode(e.target.value)}
                                 ></textarea>
                                 <div className="flex gap-2 justify-end">
                                     <button onClick={() => setShowImport(false)} className="px-4 py-2 text-stone-500 hover:bg-stone-100 rounded-lg">Cancel</button>
-                                    <button onClick={handleImport} className="px-4 py-2 bg-warm-500 text-white font-bold rounded-lg hover:bg-warm-600">Add to Window</button>
+                                    <button onClick={handleImport} className="px-4 py-2 bg-warm-500 text-white font-bold rounded-lg hover:bg-warm-600">Add</button>
                                 </div>
                             </div>
                         </div>
                     )}
 
                     {/* THE QUADRANTS */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-auto md:h-[600px]">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-auto md:h-[650px]">
                         <Quadrant 
                             title="Open Arena" 
-                            subtitle="You know & They know"
+                            subtitle="Known to All"
                             icon="sun"
                             color="bg-warm-50"
                             borderColor="border-warm-200"
@@ -471,7 +555,7 @@
                         />
                         <Quadrant 
                             title="Blind Spot" 
-                            subtitle="They know & You don't"
+                            subtitle="Known Only to Others"
                             icon="eye"
                             color="bg-white"
                             borderColor="border-stone-200"
@@ -481,7 +565,7 @@
                         />
                         <Quadrant 
                             title="Hidden Façade" 
-                            subtitle="You know & They don't"
+                            subtitle="Known Only to Self"
                             icon="shield"
                             color="bg-stone-100"
                             borderColor="border-stone-200"
@@ -489,21 +573,22 @@
                             words={hiddenArea}
                         />
                          <Quadrant 
-                            title="Unknown" 
-                            subtitle="Nobody knows (Yet)"
+                            title="Shared Unknown" 
+                            subtitle="Mutually Unsure / Potential"
                             icon="moon"
-                            color="bg-stone-800"
-                            borderColor="border-stone-800"
-                            textColor="text-stone-400"
-                            words={[]} 
-                            emptyMessage="The rest of the adjectives reside here."
+                            color="bg-mystic-100"
+                            borderColor="border-mystic-500"
+                            textColor="text-mystic-800"
+                            words={unknownArea} 
+                            emptyMessage="Matches appear here only if both you and your peer specifically select them as 'Unknown/Potential'."
+                            isSpecial
                         />
                     </div>
                 </div>
             );
         };
 
-        const Quadrant = ({ title, subtitle, icon, color, borderColor, textColor, words, highlight, emptyMessage }) => (
+        const Quadrant = ({ title, subtitle, icon, color, borderColor, textColor, words, highlight, emptyMessage, isSpecial }) => (
             <div className={`${color} border-2 ${borderColor} rounded-2xl p-6 relative flex flex-col group transition-all hover:shadow-lg overflow-hidden`}>
                 <div className="flex justify-between items-start mb-4 z-10">
                     <div>
@@ -515,14 +600,16 @@
                 
                 <div className="flex flex-wrap content-start gap-2 overflow-y-auto pr-2 custom-scrollbar z-10 flex-1">
                     {words.length === 0 ? (
-                        <p className="text-sm italic opacity-40 w-full text-center mt-8">{emptyMessage || "No matches yet."}</p>
+                        <p className={`text-sm italic opacity-50 w-full text-center mt-10 px-8 leading-relaxed ${textColor}`}>{emptyMessage || "No matches yet."}</p>
                     ) : (
                         words.map(w => (
                             <span key={w} className={`
                                 px-3 py-1.5 rounded-full text-sm font-bold shadow-sm border
-                                ${highlight 
-                                    ? 'bg-warm-500 text-white border-warm-600 animate-pulse-once' 
-                                    : 'bg-white/80 text-stone-700 border-stone-200'}
+                                ${isSpecial 
+                                    ? 'bg-mystic-500 text-white border-mystic-600' 
+                                    : highlight 
+                                        ? 'bg-warm-500 text-white border-warm-600 animate-pulse-once' 
+                                        : 'bg-white/80 text-stone-700 border-stone-200'}
                             `}>
                                 {w}
                             </span>
@@ -562,15 +649,14 @@
             );
         };
 
-        const GuestResultView = ({ guestName, guestIndices, hostName }) => {
-            // Generate the return code
-            // format: { gn: guestName, gw: guestWordIndices }
-            const payload = { gn: guestName, gw: guestIndices };
+        const GuestResultView = ({ guestName, guestIndices, guestUnknownIndices, hostName }) => {
+            // Generate the return code with both known and unknown
+            const payload = { gn: guestName, gw: guestIndices, gu: guestUnknownIndices };
             const magicCode = encodeData(payload);
 
             const copyCode = () => {
                 navigator.clipboard.writeText(magicCode);
-                alert("Code copied! Now send it to " + hostName);
+                alert("Code copied!");
             };
 
             return (
@@ -580,7 +666,7 @@
                         <i data-lucide="check-circle" className="w-12 h-12 text-green-500 mx-auto mb-4"></i>
                         <h2 className="text-2xl font-serif font-bold text-stone-800 mb-2">All Done!</h2>
                         <p className="text-stone-500 mb-6">
-                            Because this is a secure, serverless app, you need to manually send your answers to {hostName}.
+                            You've mapped both the clear traits and the potential unknowns for {hostName}.
                         </p>
 
                         <div className="bg-stone-50 p-4 rounded-xl border border-stone-200 mb-6 text-left">
@@ -598,7 +684,7 @@
                         </button>
                         
                         <p className="text-xs text-stone-400">
-                            Copy the code above and paste it in a message to {hostName}.
+                            Send this code to {hostName}.
                         </p>
                     </div>
                 </div>
@@ -608,7 +694,6 @@
         const root = ReactDOM.createRoot(document.getElementById('root'));
         root.render(<App />);
 
-        // Icon refresher
         setInterval(() => {
             if (window.lucide) window.lucide.createIcons();
         }, 500);
